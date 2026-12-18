@@ -24,7 +24,11 @@ function isItem(value: unknown): value is Item {
   const id = candidate.id
   const isValidId = typeof id === 'string' && id.trim() !== ''
 
-  return isValidId && typeof candidate.title === 'string'
+  return (
+    isValidId &&
+    typeof candidate.title === 'string' &&
+    typeof candidate.favorite === 'boolean'
+  )
 }
 
 /**
@@ -102,7 +106,11 @@ export async function fetchItems(signal?: AbortSignal): Promise<Item[]> {
   }
 
   // Оставляем только поля контракта.
-  return body.map((item: Item) => ({ id: item.id, title: item.title }))
+  return body.map((item: Item) => ({
+    id: item.id,
+    title: item.title,
+    favorite: item.favorite,
+  }))
 }
 
 /** POST /api/items с { title } → созданная запись. */
@@ -130,5 +138,29 @@ export async function createItem(title: string): Promise<Item> {
     throw new Error('Сервер вернул созданную запись в неожиданном формате.')
   }
 
-  return { id: body.id, title: body.title }
+  return { id: body.id, title: body.title, favorite: body.favorite }
+}
+
+/** PATCH /api/items/:id/favorite → обновлённая запись с новым favorite. */
+export async function toggleFavoriteItem(id: string): Promise<Item> {
+  const response = await request(
+    `${API_URL}/${encodeURIComponent(id)}/favorite`,
+    { method: 'PATCH', headers: { Accept: 'application/json' } },
+    'Не удалось обновить избранное',
+  )
+
+  let body: unknown
+  try {
+    body = await response.json()
+  } catch {
+    throw new Error(
+      'Сервер прислал некорректный ответ. Обновите страницу, чтобы проверить список.',
+    )
+  }
+
+  if (!isItem(body)) {
+    throw new Error('Сервер вернул запись в неожиданном формате.')
+  }
+
+  return { id: body.id, title: body.title, favorite: body.favorite }
 }

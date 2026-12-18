@@ -4,6 +4,8 @@ import {
   Get,
   HttpCode,
   HttpStatus,
+  Param,
+  Patch,
   Post,
 } from '@nestjs/common';
 import { Item } from './item.interface';
@@ -27,5 +29,10 @@ export class ItemsController {
         : undefined;
 
     return this.itemsService.create(title);
+  }
+
+  @Patch(':id/favorite')
+  toggleFavorite(@Param('id') id: string): Item {
+    return this.itemsService.toggleFavorite(id);
   }
 }

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { fetchItems } from './api'
+import { fetchItems, toggleFavoriteItem } from './api'
 import ItemForm from './components/ItemForm'
 import ItemList from './components/ItemList'
 import type { Item } from './types'
@@ -52,6 +52,13 @@ export default function App() {
     })
   }, [])
 
+  const handleToggleFavorite = useCallback(async (id: string) => {
+    const updated = await toggleFavoriteItem(id)
+    setItems((current) =>
+      current.map((item) => (item.id === updated.id ? updated : item)),
+    )
+  }, [])
+
   // Пока список не загружен, непонятно, что уже есть в коллекции,
   // поэтому добавление временно недоступно.
   const isFormDisabled = status !== 'ready'
@@ -102,7 +109,13 @@ export default function App() {
             disabledHint={disabledHint}
             onCreated={handleCreated}
           />
-          <ItemList items={items} status={status} error={loadError} onRetry={handleRetry} />
+          <ItemList
+            items={items}
+            status={status}
+            error={loadError}
+            onRetry={handleRetry}
+            onToggleFavorite={handleToggleFavorite}
+          />
         </div>
       </main>
 

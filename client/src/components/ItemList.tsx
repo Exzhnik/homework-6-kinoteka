@@ -1,19 +1,15 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useId, useMemo, useRef, useState } from 'react'
 import type { Item } from '../types'
 
 export type ItemsStatus = 'loading' | 'error' | 'ready'
 
-const FAVORITES_STORAGE_KEY = 'kinoteka:favorites'
+const FAVORITE_ERROR_FALLBACK = 'Не удалось обновить избранное. Попробуйте ещё раз.'
 
-function readFavoriteIds(): Set<string> {
-  try {
-    const saved = window.localStorage.getItem(FAVORITES_STORAGE_KEY)
-    const parsed: unknown = saved ? JSON.parse(saved) : []
-    if (!Array.isArray(parsed)) return new Set()
-    return new Set(parsed.filter((id): id is string => typeof id === 'string'))
-  } catch {
-    return new Set()
+function getFavoriteErrorMessage(error: unknown): string {
+  if (error instanceof Error && error.message.trim() !== '') {
+    return error.message
   }
+  return FAVORITE_ERROR_FALLBACK
 }
 
 interface ItemListProps {
@@ -23,6 +19,8 @@ interface ItemListProps {
   error: string | null
   /** Повторная попытка загрузить список. */
   onRetry: () => void
+  /** Переключает избранное на сервере и обновляет запись в состоянии. */
+  onToggleFavorite: (id: string) => Promise<void>
 }
 
 /** 1 фильм, 2 фильма, 5 фильмов — без внешних библиотек. */
@@ -40,42 +38,43 @@ function formatFilmCount(count: number): string {
   return `${count} ${word}`
 }
 
-export function ItemList({ items, status, error, onRetry }: ItemListProps) {
+export function ItemList({
+  items,
+  status,
+  error,
+  onRetry,
+  onToggleFavorite,
+}: ItemListProps) {
   const titleId = useId()
   const searchId = useId()
   const searchFieldRef = useRef<HTMLInputElement>(null)
   const [query, setQuery] = useState('')
-  const [favoriteIds, setFavoriteIds] = useState<Set<string>>(readFavoriteIds)
   const [favoritesOnly, setFavoritesOnly] = useState(false)
+  const [pendingFavoriteIds, setPendingFavoriteIds] = useState<Set<string>>(
+    () => new Set(),
+  )
+  const [favoriteError, setFavoriteError] = useState<string | null>(null)
+  // Синхронный дубликат pending-состояния: не даёт отправить второй PATCH
+  // по той же записи до того, как React применит обновление состояния.
+  const pendingFavoriteIdsRef = useRef<Set<string>>(new Set())
 
   // Поиск идёт только по уже загруженному списку: никаких запросов к серверу.
   const normalizedQuery = query.trim().toLowerCase()
   const isSearchActive = normalizedQuery !== ''
   const showSearch = status === 'ready' && items.length > 0
 
-  useEffect(() => {
-    try {
-      window.localStorage.setItem(
-        FAVORITES_STORAGE_KEY,
-        JSON.stringify([...favoriteIds]),
-      )
-    } catch {
-      // Если localStorage недоступен, избранное продолжит работать до обновления.
-    }
-  }, [favoriteIds])
-
   const favoriteCount = useMemo(
-    () => items.filter((item) => favoriteIds.has(item.id)).length,
-    [items, favoriteIds],
+    () => items.filter((item) => item.favorite).length,
+    [items],
   )
 
   const visibleItems = useMemo(() => {
     return items.filter((item) => {
-      if (favoritesOnly && !favoriteIds.has(item.id)) return false
+      if (favoritesOnly && !item.favorite) return false
       if (isSearchActive && !item.title.toLowerCase().includes(normalizedQuery)) return false
       return true
     })
-  }, [items, isSearchActive, normalizedQuery, favoritesOnly, favoriteIds])
+  }, [items, isSearchActive, normalizedQuery, favoritesOnly])
 
   const hasActiveFilters = isSearchActive || favoritesOnly
   const hasNoResults = showSearch && hasActiveFilters && visibleItems.length === 0
@@ -95,16 +94,25 @@ export function ItemList({ items, status, error, onRetry }: ItemListProps) {
     searchFieldRef.current?.focus()
   }
 
-  const toggleFavorite = (id: string) => {
-    setFavoriteIds((current) => {
-      const next = new Set(current)
-      if (next.has(id)) {
-        next.delete(id)
-      } else {
-        next.add(id)
-      }
-      return next
-    })
+  const toggleFavorite = async (item: Item) => {
+    const { id, title } = item
+    if (pendingFavoriteIdsRef.current.has(id)) return
+
+    pendingFavoriteIdsRef.current.add(id)
+    setPendingFavoriteIds(new Set(pendingFavoriteIdsRef.current))
+    setFavoriteError(null)
+
+    try {
+      await onToggleFavorite(id)
+    } catch (toggleError) {
+      // Список не трогаем: запись остаётся в прежнем состоянии.
+      setFavoriteError(
+        `Не удалось обновить избранное для «${title}». ${getFavoriteErrorMessage(toggleError)}`,
+      )
+    } finally {
+      pendingFavoriteIdsRef.current.delete(id)
+      setPendingFavoriteIds(new Set(pendingFavoriteIdsRef.current))
+    }
   }
 
   return (
@@ -334,9 +342,16 @@ export function ItemList({ items, status, error, onRetry }: ItemListProps) {
       )}
 
       {showSearch && visibleItems.length > 0 && (
-        <ol className="movies">
+        <>
+          {favoriteError && (
+            <p className="form__error movies__error" role="alert">
+              {favoriteError}
+            </p>
+          )}
+          <ol className="movies">
           {visibleItems.map((item, index) => {
-            const isFavorite = favoriteIds.has(item.id)
+            const isFavorite = item.favorite
+            const isPending = pendingFavoriteIds.has(item.id)
             return (
               <li className="movies__item" key={item.id}>
                 <span className="movies__index" aria-hidden="true">
@@ -349,13 +364,15 @@ export function ItemList({ items, status, error, onRetry }: ItemListProps) {
                     isFavorite ? 'movie-favorite movie-favorite--active' : 'movie-favorite'
                   }
                   aria-pressed={isFavorite}
+                  aria-busy={isPending || undefined}
                   aria-label={
                     isFavorite
                       ? `Убрать «${item.title}» из избранного`
                       : `Добавить «${item.title}» в избранное`
                   }
                   title={isFavorite ? 'Убрать из избранного' : 'В избранное'}
-                  onClick={() => toggleFavorite(item.id)}
+                  disabled={isPending}
+                  onClick={() => toggleFavorite(item)}
                 >
                   <svg viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">
                     <path
@@ -370,7 +387,8 @@ export function ItemList({ items, status, error, onRetry }: ItemListProps) {
               </li>
             )
           })}
-        </ol>
+          </ol>
+        </>
       )}
     </section>
   )
