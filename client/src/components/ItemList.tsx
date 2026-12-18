@@ -5,6 +5,14 @@ export type ItemsStatus = 'loading' | 'error' | 'ready'
 
 const FAVORITE_ERROR_FALLBACK = 'Не удалось обновить избранное. Попробуйте ещё раз.'
 
+type SortMode = 'default' | 'asc' | 'desc'
+
+const SORT_LABELS: Record<SortMode, string> = {
+  default: 'по порядку',
+  asc: 'А–Я',
+  desc: 'Я–А',
+}
+
 function getFavoriteErrorMessage(error: unknown): string {
   if (error instanceof Error && error.message.trim() !== '') {
     return error.message
@@ -50,6 +58,7 @@ export function ItemList({
   const searchFieldRef = useRef<HTMLInputElement>(null)
   const [query, setQuery] = useState('')
   const [favoritesOnly, setFavoritesOnly] = useState(false)
+  const [sortMode, setSortMode] = useState<SortMode>('default')
   const [pendingFavoriteIds, setPendingFavoriteIds] = useState<Set<string>>(
     () => new Set(),
   )
@@ -76,6 +85,15 @@ export function ItemList({
     })
   }, [items, isSearchActive, normalizedQuery, favoritesOnly])
 
+  const sortedItems = useMemo(() => {
+    if (sortMode === 'default') return visibleItems
+    const direction = sortMode === 'asc' ? 1 : -1
+    return [...visibleItems].sort(
+      (left, right) =>
+        left.title.localeCompare(right.title, 'ru', { sensitivity: 'base' }) * direction,
+    )
+  }, [visibleItems, sortMode])
+
   const hasActiveFilters = isSearchActive || favoritesOnly
   const hasNoResults = showSearch && hasActiveFilters && visibleItems.length === 0
   const countLabel =
@@ -92,6 +110,14 @@ export function ItemList({
     setQuery('')
     setFavoritesOnly(false)
     searchFieldRef.current?.focus()
+  }
+
+  const handleSortChange = () => {
+    setSortMode((current) => {
+      if (current === 'default') return 'asc'
+      if (current === 'asc') return 'desc'
+      return 'default'
+    })
   }
 
   const toggleFavorite = async (item: Item) => {
@@ -127,6 +153,28 @@ export function ItemList({
             <span className="count" aria-live="polite">
               {countLabel}
             </span>
+          )}
+          {showSearch && (
+            <button
+              type="button"
+              className={
+                sortMode === 'default' ? 'sort-toggle' : 'sort-toggle sort-toggle--active'
+              }
+              aria-label={`Сортировка: ${SORT_LABELS[sortMode]}. Нажмите, чтобы изменить порядок.`}
+              title="Изменить сортировку"
+              onClick={handleSortChange}
+            >
+              <svg viewBox="0 0 20 20" fill="none" aria-hidden="true" focusable="false">
+                <path
+                  d="M6.5 4v12M3.5 13l3 3 3-3M13.5 16V4M10.5 7l3-3 3 3"
+                  stroke="currentColor"
+                  strokeWidth="1.5"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
+              <span>Сортировка: {SORT_LABELS[sortMode]}</span>
+            </button>
           )}
         </div>
       </header>
@@ -349,7 +397,7 @@ export function ItemList({
             </p>
           )}
           <ol className="movies">
-          {visibleItems.map((item, index) => {
+          {sortedItems.map((item, index) => {
             const isFavorite = item.favorite
             const isPending = pendingFavoriteIds.has(item.id)
             return (
